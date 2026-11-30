@@ -1,0 +1,6 @@
+{
+  "name": "Apex Ridge 3D — Moto Racing",
+  "description": "High-precision 3D mountain motorcycle racing game built with Three.js for landscape mobile play, featuring realistic leaning physics, jumps, and customizable touch controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
