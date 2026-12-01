@@ -176,7 +176,23 @@ function getSharedCarbonTexture(): THREE.CanvasTexture {
 }
 
 function loadGLTF(url: string): Promise<THREE.Group | null> {
-  const loader = new GLTFLoader();
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((requestedUrl) => {
+    const phMatch = requestedUrl.match(
+      /^(https:\/\/dl\.polyhaven\.org\/file\/ph-assets\/Models)\/gltf\/\d+k\/([^/]+)\/textures\/([^/?#]+)$/
+    );
+    if (phMatch) {
+      return `${phMatch[1]}/jpg/1k/${phMatch[2]}/${phMatch[3]}`;
+    }
+    const relMatch = requestedUrl.match(
+      /^textures\/(rock_face_\d+)_([^/?#]+)$/
+    );
+    if (relMatch) {
+      return `https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/${relMatch[1]}/${relMatch[1]}_${relMatch[2]}`;
+    }
+    return requestedUrl;
+  });
+  const loader = new GLTFLoader(manager);
   loader.setCrossOrigin('anonymous');
   return new Promise((resolve) => {
     loader.load(

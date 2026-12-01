@@ -1,10 +1,22 @@
-import { Monitor, Sliders, Volume2, VolumeX, X } from 'lucide-react';
-import type { GraphicsQuality } from '../types/game';
+import {
+  CloudRain,
+  Monitor,
+  Sliders,
+  Snowflake,
+  Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { GraphicsQuality, WeatherMode } from '../types/game';
 
 interface SettingsModalProps {
   graphicsQuality: GraphicsQuality;
+  weatherMode: WeatherMode;
   muted: boolean;
   onChangeQuality: (quality: GraphicsQuality) => void;
+  onChangeWeatherMode: (mode: WeatherMode) => void;
   onToggleMute: () => void;
   onOpenCustomize: () => void;
   onClose: () => void;
@@ -32,17 +44,30 @@ const QUALITY_OPTIONS: Array<{
   },
 ];
 
+const WEATHER_OPTIONS: Array<{
+  id: WeatherMode;
+  labelAr: string;
+  Icon: typeof Sun;
+}> = [
+  { id: 'auto', labelAr: 'ديناميكي', Icon: Sparkles },
+  { id: 'clear', labelAr: 'صافي', Icon: Sun },
+  { id: 'rain', labelAr: 'ممطر', Icon: CloudRain },
+  { id: 'snow', labelAr: 'مثلج', Icon: Snowflake },
+];
+
 export function SettingsModal({
   graphicsQuality,
+  weatherMode,
   muted,
   onChangeQuality,
+  onChangeWeatherMode,
   onToggleMute,
   onOpenCustomize,
   onClose,
 }: SettingsModalProps) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080d]/92 p-3 sm:p-5">
-      <div className="relative overflow-hidden flex flex-col w-full max-w-md rounded-lg bg-[#0d1118] border border-white/15 shadow-2xl">
+      <div className="relative overflow-hidden flex flex-col w-full max-w-md max-h-full rounded-lg bg-[#0d1118] border border-white/15 shadow-2xl">
         <div
           aria-hidden="true"
           className="h-[2px] w-full bg-gradient-to-r from-red-600 via-slate-200 to-red-600"
@@ -64,7 +89,34 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Dynamic Weather System Mode */}
+          <div>
+            <div className="text-xs font-extrabold text-slate-300 mb-2">
+              نظام الطقس الديناميكي (الاحتكاك والرؤية)
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {WEATHER_OPTIONS.map(({ id, labelAr, Icon }) => {
+                const active = weatherMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onChangeWeatherMode(id)}
+                    className={`flex flex-col items-center justify-center gap-1 rounded-md border py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-sky-700/35 border-sky-400 text-white'
+                        : 'bg-slate-900/70 border-white/10 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{labelAr}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Graphics Quality Section */}
           <div>
             <div className="text-xs font-extrabold text-slate-300 mb-2">

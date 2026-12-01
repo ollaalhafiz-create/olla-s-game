@@ -35,3 +35,14 @@
 .animate-crash-flash {
   animation: crashFlash 550ms ease-out forwards;
 }
+
+.force-landscape-viewport {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: 100dvh !important;
+  height: 100dvw !important;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+

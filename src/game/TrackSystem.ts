@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Tree, TreePreset } from '@dgreenheck/ez-tree';
-import type { MapId } from '../types/game';
+import type { MapId, WeatherType } from '../types/game';
+import { getMapSpec } from '../data/catalog';
 import {
   buildRealSpectatorPrototypes,
   getDecimatedCliffGeometry,
@@ -97,6 +98,8 @@ export interface TrackQueryResult {
   onShoulder: boolean;
   outOfBounds: boolean;
   isBump: boolean;
+  onShortcut: boolean;
+  onPenaltyZone: boolean;
 }
 
 export interface ObstacleCollider {
@@ -125,6 +128,20 @@ interface GentleBump {
   tCenter: number;
   halfSpan: number;
   height: number;
+}
+
+interface ShortcutZone {
+  tStart: number;
+  tEnd: number;
+  latCenter: number;
+  halfWidth: number;
+}
+
+interface PenaltyZone {
+  tStart: number;
+  tEnd: number;
+  latCenter: number;
+  halfWidth: number;
 }
 
 export function getMapAtmosphere(mapId: MapId): MapAtmosphereConfig {
@@ -158,6 +175,66 @@ export function getMapAtmosphere(mapId: MapId): MapAtmosphereConfig {
       hemiIntensity: 0.7,
     };
   }
+  if (mapId === 'map_monsoon_rain') {
+    return {
+      fogColor: 0x334155,
+      fogDensity: 0.0052,
+      skyTop: 0x0f172a,
+      skyMid: 0x243447,
+      skyHorizon: 0x3f5166,
+      skyEmber: 0x38bdf8,
+      sunColor: 0xbae6fd,
+      sunIntensity: 1.45,
+      hemiSky: 0x64748b,
+      hemiGround: 0x1e293b,
+      hemiIntensity: 0.82,
+    };
+  }
+  if (mapId === 'map_blizzard_ice') {
+    return {
+      fogColor: 0xcbd5e1,
+      fogDensity: 0.0056,
+      skyTop: 0x475569,
+      skyMid: 0x94a3b8,
+      skyHorizon: 0xcbd5e1,
+      skyEmber: 0xe2e8f0,
+      sunColor: 0xf8fafc,
+      sunIntensity: 1.85,
+      hemiSky: 0xe2e8f0,
+      hemiGround: 0x64748b,
+      hemiIntensity: 1.05,
+    };
+  }
+  if (mapId === 'map_skyline_shortcuts') {
+    return {
+      fogColor: 0x6b7c93,
+      fogDensity: 0.0028,
+      skyTop: 0x1e293b,
+      skyMid: 0x475569,
+      skyHorizon: 0x6b7c93,
+      skyEmber: 0xf59e0b,
+      sunColor: 0xfde68a,
+      sunIntensity: 2.35,
+      hemiSky: 0x93c5fd,
+      hemiGround: 0x1e293b,
+      hemiIntensity: 0.9,
+    };
+  }
+  if (mapId === 'map_volcano_pro') {
+    return {
+      fogColor: 0x2a181b,
+      fogDensity: 0.0048,
+      skyTop: 0x09060a,
+      skyMid: 0x2a1419,
+      skyHorizon: 0x4b1d1d,
+      skyEmber: 0xef4444,
+      sunColor: 0xfca5a5,
+      sunIntensity: 1.75,
+      hemiSky: 0x7f1d1d,
+      hemiGround: 0x18181b,
+      hemiIntensity: 0.78,
+    };
+  }
   // map_alpine: Realistic Golden-Hour Alpine Daylight / Sunset
   return {
     fogColor: 0x7a8ca3,
@@ -176,6 +253,9 @@ export function getMapAtmosphere(mapId: MapId): MapAtmosphereConfig {
 
 export class TrackSystem {
   public readonly mapId: MapId;
+  public readonly penaltyLevel: number;
+  public readonly hasShortcuts: boolean;
+  public readonly hasHighJumps: boolean;
   public readonly group = new THREE.Group();
   public readonly roadHalfWidth: number;
   public readonly shoulderWidth: number;
@@ -191,7 +271,10 @@ export class TrackSystem {
   private readonly colliderGrid = new Map<string, number[]>();
   private readonly _curve: THREE.CatmullRomCurve3;
   private readonly bumps: GentleBump[];
+  private readonly shortcuts: ShortcutZone[] = [];
+  private readonly penaltyZones: PenaltyZone[] = [];
   private terrainMat: THREE.MeshStandardMaterial | null = null;
+  private roadMat: THREE.MeshStandardMaterial | null = null;
   private mountainMat: THREE.MeshStandardMaterial | null = null;
   private rockMat: THREE.MeshStandardMaterial | null = null;
   private readonly treeBarkMats: THREE.MeshStandardMaterial[] = [];
@@ -205,15 +288,19 @@ export class TrackSystem {
 
   constructor(maxAnisotropy: number, mapId: MapId = 'map_alpine') {
     this.mapId = mapId;
+    const spec = getMapSpec(mapId);
+    this.penaltyLevel = spec.penaltyLevel;
+    this.hasShortcuts = spec.hasShortcuts;
+    this.hasHighJumps = spec.hasHighJumps;
 
     if (mapId === 'map_canyon') {
       this.roadHalfWidth = 5.5;
       this.shoulderWidth = 3.5;
       this.bumps = [
-        { tCenter: 0.16, halfSpan: 0.015, height: 1.35 },
-        { tCenter: 0.42, halfSpan: 0.016, height: 1.65 },
-        { tCenter: 0.68, halfSpan: 0.015, height: 1.4 },
-        { tCenter: 0.88, halfSpan: 0.014, height: 1.1 },
+        { tCenter: 0.16, halfSpan: 0.015, height: 1.55 },
+        { tCenter: 0.42, halfSpan: 0.016, height: 1.9 },
+        { tCenter: 0.68, halfSpan: 0.015, height: 1.55 },
+        { tCenter: 0.88, halfSpan: 0.014, height: 1.25 },
       ];
       const controlPoints = [
         new THREE.Vector3(0, 4.4, 130),
@@ -236,10 +323,18 @@ export class TrackSystem {
       this.roadHalfWidth = 5.0;
       this.shoulderWidth = 3.2;
       this.bumps = [
-        { tCenter: 0.19, halfSpan: 0.014, height: 1.2 },
-        { tCenter: 0.47, halfSpan: 0.015, height: 1.5 },
-        { tCenter: 0.74, halfSpan: 0.014, height: 1.3 },
+        { tCenter: 0.19, halfSpan: 0.014, height: 1.3 },
+        { tCenter: 0.47, halfSpan: 0.015, height: 1.65 },
+        { tCenter: 0.74, halfSpan: 0.014, height: 1.4 },
       ];
+      this.shortcuts.push(
+        { tStart: 0.27, tEnd: 0.34, latCenter: -3.2, halfWidth: 1.5 },
+        { tStart: 0.61, tEnd: 0.68, latCenter: 3.1, halfWidth: 1.5 }
+      );
+      this.penaltyZones.push(
+        { tStart: 0.15, tEnd: 0.19, latCenter: 2.6, halfWidth: 1.6 },
+        { tStart: 0.52, tEnd: 0.57, latCenter: -2.4, halfWidth: 1.7 }
+      );
       const controlPoints = [
         new THREE.Vector3(0, 4.4, 130),
         new THREE.Vector3(0, 4.4, 45),
@@ -258,14 +353,151 @@ export class TrackSystem {
         new THREE.Vector3(8, 4.5, 180),
       ];
       this._curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.5);
+    } else if (mapId === 'map_monsoon_rain') {
+      this.roadHalfWidth = 5.6;
+      this.shoulderWidth = 3.4;
+      this.bumps = [
+        { tCenter: 0.17, halfSpan: 0.015, height: 2.2 },
+        { tCenter: 0.44, halfSpan: 0.016, height: 2.6 },
+        { tCenter: 0.72, halfSpan: 0.015, height: 2.3 },
+      ];
+      this.shortcuts.push(
+        { tStart: 0.24, tEnd: 0.32, latCenter: -3.6, halfWidth: 1.6 },
+        { tStart: 0.58, tEnd: 0.66, latCenter: 3.6, halfWidth: 1.6 }
+      );
+      this.penaltyZones.push(
+        { tStart: 0.38, tEnd: 0.42, latCenter: -2.2, halfWidth: 1.8 },
+        { tStart: 0.81, tEnd: 0.85, latCenter: 2.4, halfWidth: 1.8 }
+      );
+      const controlPoints = [
+        new THREE.Vector3(0, 4.4, 130),
+        new THREE.Vector3(0, 4.4, 45),
+        new THREE.Vector3(14, 7.2, -55),
+        new THREE.Vector3(58, 12.8, -142),
+        new THREE.Vector3(128, 15.5, -172),
+        new THREE.Vector3(192, 10.2, -118),
+        new THREE.Vector3(172, 8.5, -45),
+        new THREE.Vector3(208, 14.0, 25),
+        new THREE.Vector3(156, 11.0, 96),
+        new THREE.Vector3(120, 7.2, 162),
+        new THREE.Vector3(82, 9.8, 224),
+        new THREE.Vector3(26, 5.8, 206),
+        new THREE.Vector3(8, 4.6, 174),
+      ];
+      this._curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.5);
+    } else if (mapId === 'map_blizzard_ice') {
+      this.roadHalfWidth = 5.2;
+      this.shoulderWidth = 3.2;
+      this.bumps = [
+        { tCenter: 0.18, halfSpan: 0.016, height: 2.4 },
+        { tCenter: 0.48, halfSpan: 0.016, height: 2.9 },
+        { tCenter: 0.77, halfSpan: 0.015, height: 2.3 },
+      ];
+      this.shortcuts.push(
+        { tStart: 0.31, tEnd: 0.39, latCenter: 3.3, halfWidth: 1.55 },
+        { tStart: 0.66, tEnd: 0.73, latCenter: -3.3, halfWidth: 1.55 }
+      );
+      this.penaltyZones.push(
+        { tStart: 0.12, tEnd: 0.16, latCenter: -2.0, halfWidth: 1.8 },
+        { tStart: 0.41, tEnd: 0.46, latCenter: 2.2, halfWidth: 1.9 },
+        { tStart: 0.84, tEnd: 0.89, latCenter: -2.1, halfWidth: 1.8 }
+      );
+      const controlPoints = [
+        new THREE.Vector3(0, 4.4, 130),
+        new THREE.Vector3(0, 4.4, 45),
+        new THREE.Vector3(-12, 8.0, -52),
+        new THREE.Vector3(26, 15.0, -142),
+        new THREE.Vector3(98, 20.5, -182),
+        new THREE.Vector3(174, 14.5, -144),
+        new THREE.Vector3(198, 11.0, -68),
+        new THREE.Vector3(148, 16.0, 12),
+        new THREE.Vector3(188, 12.0, 88),
+        new THREE.Vector3(126, 8.8, 148),
+        new THREE.Vector3(78, 11.2, 222),
+        new THREE.Vector3(22, 6.4, 205),
+        new THREE.Vector3(8, 4.6, 175),
+      ];
+      this._curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.5);
+    } else if (mapId === 'map_skyline_shortcuts') {
+      this.roadHalfWidth = 5.8;
+      this.shoulderWidth = 3.6;
+      // Mega high-altitude ramps ideal for 360/720 flips!
+      this.bumps = [
+        { tCenter: 0.14, halfSpan: 0.017, height: 3.4 },
+        { tCenter: 0.36, halfSpan: 0.018, height: 4.1 },
+        { tCenter: 0.59, halfSpan: 0.017, height: 3.8 },
+        { tCenter: 0.82, halfSpan: 0.016, height: 3.2 },
+      ];
+      this.shortcuts.push(
+        { tStart: 0.21, tEnd: 0.29, latCenter: -3.9, halfWidth: 1.7 },
+        { tStart: 0.45, tEnd: 0.53, latCenter: 3.9, halfWidth: 1.7 },
+        { tStart: 0.68, tEnd: 0.76, latCenter: -3.8, halfWidth: 1.7 }
+      );
+      this.penaltyZones.push(
+        { tStart: 0.31, tEnd: 0.34, latCenter: 2.4, halfWidth: 1.8 },
+        { tStart: 0.62, tEnd: 0.65, latCenter: -2.4, halfWidth: 1.8 },
+        { tStart: 0.87, tEnd: 0.91, latCenter: 2.2, halfWidth: 1.8 }
+      );
+      const controlPoints = [
+        new THREE.Vector3(0, 4.4, 130),
+        new THREE.Vector3(0, 4.4, 45),
+        new THREE.Vector3(6, 9.5, -52),
+        new THREE.Vector3(46, 17.5, -138),
+        new THREE.Vector3(114, 21.0, -172),
+        new THREE.Vector3(186, 13.5, -132),
+        new THREE.Vector3(198, 17.0, -45),
+        new THREE.Vector3(150, 19.5, 32),
+        new THREE.Vector3(182, 11.0, 115),
+        new THREE.Vector3(122, 13.5, 192),
+        new THREE.Vector3(56, 8.0, 224),
+        new THREE.Vector3(12, 5.2, 182),
+      ];
+      this._curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.5);
+    } else if (mapId === 'map_volcano_pro') {
+      this.roadHalfWidth = 4.9;
+      this.shoulderWidth = 3.0;
+      this.bumps = [
+        { tCenter: 0.16, halfSpan: 0.017, height: 3.6 },
+        { tCenter: 0.42, halfSpan: 0.018, height: 4.3 },
+        { tCenter: 0.68, halfSpan: 0.017, height: 3.8 },
+        { tCenter: 0.88, halfSpan: 0.016, height: 3.1 },
+      ];
+      this.shortcuts.push(
+        { tStart: 0.25, tEnd: 0.33, latCenter: 3.2, halfWidth: 1.55 },
+        { tStart: 0.53, tEnd: 0.61, latCenter: -3.2, halfWidth: 1.55 },
+        { tStart: 0.74, tEnd: 0.81, latCenter: 3.2, halfWidth: 1.55 }
+      );
+      this.penaltyZones.push(
+        { tStart: 0.11, tEnd: 0.15, latCenter: 2.0, halfWidth: 1.8 },
+        { tStart: 0.35, tEnd: 0.4, latCenter: -2.1, halfWidth: 1.9 },
+        { tStart: 0.63, tEnd: 0.67, latCenter: 2.1, halfWidth: 1.9 },
+        { tStart: 0.83, tEnd: 0.87, latCenter: -2.0, halfWidth: 1.9 }
+      );
+      const controlPoints = [
+        new THREE.Vector3(0, 4.4, 130),
+        new THREE.Vector3(0, 4.4, 45),
+        new THREE.Vector3(-10, 8.5, -52),
+        new THREE.Vector3(34, 16.5, -138),
+        new THREE.Vector3(106, 22.0, -176),
+        new THREE.Vector3(180, 14.0, -142),
+        new THREE.Vector3(148, 10.5, -72),
+        new THREE.Vector3(204, 16.5, -4),
+        new THREE.Vector3(172, 19.0, 74),
+        new THREE.Vector3(114, 12.5, 130),
+        new THREE.Vector3(145, 9.0, 196),
+        new THREE.Vector3(82, 11.0, 236),
+        new THREE.Vector3(24, 6.0, 212),
+        new THREE.Vector3(8, 4.6, 178),
+      ];
+      this._curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.5);
     } else {
       this.roadHalfWidth = 6.2;
       this.shoulderWidth = 3.8;
       this.bumps = [
-        { tCenter: 0.14, halfSpan: 0.014, height: 0.75 },
-        { tCenter: 0.36, halfSpan: 0.016, height: 1.05 },
-        { tCenter: 0.62, halfSpan: 0.015, height: 0.85 },
-        { tCenter: 0.84, halfSpan: 0.014, height: 0.7 },
+        { tCenter: 0.14, halfSpan: 0.014, height: 0.85 },
+        { tCenter: 0.36, halfSpan: 0.016, height: 1.15 },
+        { tCenter: 0.62, halfSpan: 0.015, height: 0.95 },
+        { tCenter: 0.84, halfSpan: 0.014, height: 0.8 },
       ];
       const controlPoints = [
         new THREE.Vector3(0, 4.4, 130),
@@ -298,6 +530,7 @@ export class TrackSystem {
     }
     this.buildDistantMountainRanges();
     this.buildRoadMesh(maxAnisotropy);
+    this.buildShortcutAndPenaltyStrips();
     this.buildStartGate(maxAnisotropy);
     this.buildStartGrandstands();
     this.buildTracksideFlags(maxAnisotropy);
@@ -537,6 +770,7 @@ export class TrackSystem {
 
     const lateralOffset = (x - trackX) * nx + (z - trackZ) * nz;
     const absLat = Math.abs(lateralOffset);
+    const tVal = THREE.MathUtils.lerp(sCurr.t, sNext.t, proj);
     const surfaceY = this.computeGroundHeightWithTrack(
       x,
       z,
@@ -544,6 +778,24 @@ export class TrackSystem {
       bank,
       lateralOffset
     );
+
+    let onShortcut = false;
+    for (let i = 0; i < this.shortcuts.length; i++) {
+      const sc = this.shortcuts[i];
+      if (tVal >= sc.tStart && tVal <= sc.tEnd && Math.abs(lateralOffset - sc.latCenter) <= sc.halfWidth) {
+        onShortcut = true;
+        break;
+      }
+    }
+
+    let onPenaltyZone = false;
+    for (let i = 0; i < this.penaltyZones.length; i++) {
+      const pz = this.penaltyZones[i];
+      if (tVal >= pz.tStart && tVal <= pz.tEnd && Math.abs(lateralOffset - pz.latCenter) <= pz.halfWidth) {
+        onPenaltyZone = true;
+        break;
+      }
+    }
 
     return {
       sampleIndex: bestIdx,
@@ -559,11 +811,13 @@ export class TrackSystem {
       surfaceY,
       pitch,
       bank,
-      t: THREE.MathUtils.lerp(sCurr.t, sNext.t, proj),
+      t: tVal,
       onRoad: absLat <= this.roadHalfWidth,
       onShoulder: absLat > this.roadHalfWidth && absLat <= this.maxSafeOffset,
       outOfBounds: absLat > this.maxSafeOffset,
       isBump: sCurr.isBump || sNext.isBump,
+      onShortcut,
+      onPenaltyZone,
     };
   }
 
@@ -990,9 +1244,13 @@ export class TrackSystem {
     ctx.fillStyle =
       this.mapId === 'map_canyon'
         ? '#f59e0b'
-        : this.mapId === 'map_midnight'
+        : this.mapId === 'map_midnight' || this.mapId === 'map_monsoon_rain'
           ? '#0ea5e9'
-          : '#dc2626';
+          : this.mapId === 'map_blizzard_ice'
+            ? '#e2e8f0'
+            : this.mapId === 'map_skyline_shortcuts'
+              ? '#f59e0b'
+              : '#dc2626';
     ctx.fillRect(128, 0, 768, 22);
     ctx.fillRect(128, 234, 768, 22);
 
@@ -1001,10 +1259,18 @@ export class TrackSystem {
         ? 'SCORPION CANYON // START'
         : this.mapId === 'map_midnight'
           ? 'MIDNIGHT WOODS // START'
-          : 'DEVIL PASS // START';
+          : this.mapId === 'map_monsoon_rain'
+            ? 'MONSOON STORM // START'
+            : this.mapId === 'map_blizzard_ice'
+              ? 'BLIZZARD PEAK // START'
+              : this.mapId === 'map_skyline_shortcuts'
+                ? 'SKYLINE JUMPS // START'
+                : this.mapId === 'map_volcano_pro'
+                  ? 'APEX LEGENDS PRO // START'
+                  : 'DEVIL PASS // START';
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 66px "Chakra Petch", sans-serif';
+    ctx.font = 'bold 62px "Chakra Petch", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(title, 512, 128);
@@ -1057,24 +1323,74 @@ export class TrackSystem {
 
     const isCanyon = this.mapId === 'map_canyon';
     const isMidnight = this.mapId === 'map_midnight';
+    const isSnowy = this.mapId === 'map_blizzard_ice';
+    const isVolcano = this.mapId === 'map_volcano_pro';
 
     const cMeadow = new THREE.Color(
-      isCanyon ? 0x8f5638 : isMidnight ? 0x202b1c : 0x3a4d2b
+      isSnowy
+        ? 0xdce6f2
+        : isVolcano
+          ? 0x261d1c
+          : isCanyon
+            ? 0x8f5638
+            : isMidnight
+              ? 0x202b1c
+              : 0x3a4d2b
     );
     const cForestFloor = new THREE.Color(
-      isCanyon ? 0x6b3a25 : isMidnight ? 0x161f14 : 0x283520
+      isSnowy
+        ? 0xc8d6e6
+        : isVolcano
+          ? 0x1a1212
+          : isCanyon
+            ? 0x6b3a25
+            : isMidnight
+              ? 0x161f14
+              : 0x283520
     );
     const cGravel = new THREE.Color(
-      isCanyon ? 0x7c4e36 : isMidnight ? 0x363a42 : 0x52493d
+      isSnowy
+        ? 0x9fb0c4
+        : isVolcano
+          ? 0x3b2622
+          : isCanyon
+            ? 0x7c4e36
+            : isMidnight
+              ? 0x363a42
+              : 0x52493d
     );
     const cSlate = new THREE.Color(
-      isCanyon ? 0x783827 : isMidnight ? 0x2c323d : 0x4a4e57
+      isSnowy
+        ? 0x748599
+        : isVolcano
+          ? 0x331c1a
+          : isCanyon
+            ? 0x783827
+            : isMidnight
+              ? 0x2c323d
+              : 0x4a4e57
     );
     const cCliff = new THREE.Color(
-      isCanyon ? 0x472117 : isMidnight ? 0x1a1e26 : 0x2f333b
+      isSnowy
+        ? 0x526173
+        : isVolcano
+          ? 0x220e0e
+          : isCanyon
+            ? 0x472117
+            : isMidnight
+              ? 0x1a1e26
+              : 0x2f333b
     );
     const cPeak = new THREE.Color(
-      isCanyon ? 0xb87654 : isMidnight ? 0x94a3b8 : 0xdbe4ee
+      isSnowy
+        ? 0xf8fafc
+        : isVolcano
+          ? 0x991b1b
+          : isCanyon
+            ? 0xb87654
+            : isMidnight
+              ? 0x94a3b8
+              : 0xdbe4ee
     );
     const tmp = new THREE.Color();
 
@@ -1418,12 +1734,13 @@ export class TrackSystem {
       map: roadTex,
       bumpMap: roadBump,
       bumpScale: 0.045,
-      roughness: this.mapId === 'map_canyon' ? 0.78 : 0.56,
-      metalness: 0.1,
+      roughness: this.mapId === 'map_canyon' ? 0.78 : this.mapId === 'map_blizzard_ice' ? 0.34 : 0.56,
+      metalness: this.mapId === 'map_blizzard_ice' ? 0.25 : 0.1,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    this.roadMat = roadMat;
 
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.receiveShadow = true;
@@ -1449,6 +1766,125 @@ export class TrackSystem {
     curbMesh.receiveShadow = true;
     this.group.add(curbMesh);
     this.disposables.push(curbGeo, curbMat);
+  }
+
+  public setRoadWetness(weather: WeatherType): void {
+    if (!this.roadMat) return;
+    if (weather === 'rain') {
+      this.roadMat.roughness = 0.2;
+      this.roadMat.metalness = 0.42;
+      this.roadMat.color.setHex(0xb8c4d4);
+    } else if (weather === 'snow') {
+      this.roadMat.roughness = 0.28;
+      this.roadMat.metalness = 0.22;
+      this.roadMat.color.setHex(0xe2ecf8);
+    } else {
+      this.roadMat.roughness = this.mapId === 'map_canyon' ? 0.78 : 0.56;
+      this.roadMat.metalness = 0.1;
+      this.roadMat.color.setHex(0xffffff);
+    }
+    this.roadMat.needsUpdate = true;
+  }
+
+  private buildShortcutAndPenaltyStrips(): void {
+    const N = this.sampleCount;
+    if (this.shortcuts.length > 0) {
+      const scMat = new THREE.MeshStandardMaterial({
+        color: 0x06b6d4,
+        emissive: 0x22d3ee,
+        emissiveIntensity: 1.45,
+        roughness: 0.25,
+        metalness: 0.3,
+        transparent: true,
+        opacity: 0.85,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      this.disposables.push(scMat);
+
+      for (const sc of this.shortcuts) {
+        const iStart = Math.floor(sc.tStart * N);
+        const iEnd = Math.ceil(sc.tEnd * N);
+        const verts: number[] = [];
+        const indices: number[] = [];
+        let row = 0;
+        for (let i = iStart; i <= iEnd; i++) {
+          const s = this.samples[i % N];
+          const bankTan = Math.tan(s.bank);
+          const l1 = sc.latCenter - sc.halfWidth;
+          const l2 = sc.latCenter + sc.halfWidth;
+          verts.push(
+            s.x + s.nx * l1,
+            s.y + bankTan * l1 + 0.08,
+            s.z + s.nz * l1,
+            s.x + s.nx * l2,
+            s.y + bankTan * l2 + 0.08,
+            s.z + s.nz * l2
+          );
+          if (i < iEnd) {
+            const b = row * 2;
+            indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          }
+          row++;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, scMat);
+        this.group.add(mesh);
+        this.disposables.push(geo);
+      }
+    }
+
+    if (this.penaltyZones.length > 0) {
+      const pzMat = new THREE.MeshStandardMaterial({
+        color: 0x7c2d12,
+        emissive: 0xdc2626,
+        emissiveIntensity: 0.48,
+        roughness: 0.92,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.88,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      this.disposables.push(pzMat);
+
+      for (const pz of this.penaltyZones) {
+        const iStart = Math.floor(pz.tStart * N);
+        const iEnd = Math.ceil(pz.tEnd * N);
+        const verts: number[] = [];
+        const indices: number[] = [];
+        let row = 0;
+        for (let i = iStart; i <= iEnd; i++) {
+          const s = this.samples[i % N];
+          const bankTan = Math.tan(s.bank);
+          const l1 = pz.latCenter - pz.halfWidth;
+          const l2 = pz.latCenter + pz.halfWidth;
+          verts.push(
+            s.x + s.nx * l1,
+            s.y + bankTan * l1 + 0.07,
+            s.z + s.nz * l1,
+            s.x + s.nx * l2,
+            s.y + bankTan * l2 + 0.07,
+            s.z + s.nz * l2
+          );
+          if (i < iEnd) {
+            const b = row * 2;
+            indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          }
+          row++;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, pzMat);
+        this.group.add(mesh);
+        this.disposables.push(geo);
+      }
+    }
   }
 
   private buildStartGate(maxAnisotropy: number): void {

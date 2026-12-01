@@ -7,6 +7,7 @@ import {
   Minus,
   Move,
   RotateCcw,
+  RotateCw,
   X,
 } from 'lucide-react';
 import type { ControlButtonId, ControlsLayout } from '../types/game';
@@ -14,6 +15,7 @@ import { cloneLayout, DEFAULT_CONTROLS_LAYOUT } from '../utils/controlsStorage';
 
 interface ControlsCustomizerModalProps {
   initialLayout: ControlsLayout;
+  forceLandscape?: boolean;
   onSave: (layout: ControlsLayout) => void;
   onCancel: () => void;
 }
@@ -40,6 +42,12 @@ const LABELS: Record<
     basePx: 76,
     color: 'border-red-500/80 bg-[#0b0e14]/92 text-slate-100',
   },
+  stunt: {
+    ar: 'شقلبة هوائية',
+    sub: 'FLIP',
+    basePx: 70,
+    color: 'border-amber-500/85 bg-[#0b0e14]/92 text-amber-300',
+  },
   gas: {
     ar: 'انطلاق (Gas)',
     sub: 'GAS',
@@ -50,6 +58,7 @@ const LABELS: Record<
 
 export function ControlsCustomizerModal({
   initialLayout,
+  forceLandscape = false,
   onSave,
   onCancel,
 }: ControlsCustomizerModalProps) {
@@ -90,8 +99,12 @@ export function ControlsCustomizerModal({
     }
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const xPct = Math.max(6, Math.min(94, (e.clientX / w) * 100));
-    const yPct = Math.max(14, Math.min(90, (e.clientY / h) * 100));
+    const rawX = forceLandscape ? (e.clientY / h) * 100 : (e.clientX / w) * 100;
+    const rawY = forceLandscape
+      ? (1 - e.clientX / w) * 100
+      : (e.clientY / h) * 100;
+    const xPct = Math.max(6, Math.min(94, rawX));
+    const yPct = Math.max(14, Math.min(90, rawY));
 
     setDraft((prev) => ({
       ...prev,
@@ -126,6 +139,8 @@ export function ControlsCustomizerModal({
         return <ChevronUp className="h-7 w-7 stroke-[2.75]" />;
       case 'brake':
         return <Minus className="h-7 w-7 stroke-[3]" />;
+      case 'stunt':
+        return <RotateCw className="h-6 w-6 stroke-[2.6]" />;
     }
   };
 
@@ -134,7 +149,6 @@ export function ControlsCustomizerModal({
 
   return (
     <div className="fixed inset-0 z-40 bg-[#06080d]/78 select-none touch-none">
-      {/* Top Toolbar for Size Adjustment & Save/Reset */}
       <div className="relative z-20 mx-auto mt-3 max-w-3xl px-3">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#0d1118] border border-slate-700/80 px-4 py-3 shadow-2xl">
           <div className="flex items-center gap-2.5">
@@ -204,44 +218,45 @@ export function ControlsCustomizerModal({
         </div>
       </div>
 
-      {/* Draggable Buttons Layer (LTR coordinates so physical left/right match) */}
       <div dir="ltr" className="fixed inset-0 z-10 pointer-events-none">
-        {(['left', 'right', 'brake', 'gas'] as ControlButtonId[]).map((id) => {
-          const cfg = draft[id];
-          const meta = LABELS[id];
-          const sizePx = Math.round(meta.basePx * cfg.scale);
-          const isSelected = selectedId === id;
+        {(['left', 'right', 'brake', 'stunt', 'gas'] as ControlButtonId[]).map(
+          (id) => {
+            const cfg = draft[id];
+            const meta = LABELS[id];
+            const sizePx = Math.round(meta.basePx * cfg.scale);
+            const isSelected = selectedId === id;
 
-          return (
-            <button
-              key={id}
-              type="button"
-              onPointerDown={(e) => handlePointerDown(id, e)}
-              onPointerMove={(e) => handlePointerMove(id, e)}
-              onPointerUp={(e) => handlePointerUp(id, e)}
-              onPointerCancel={(e) => handlePointerUp(id, e)}
-              style={{
-                left: `${cfg.xPct}%`,
-                top: `${cfg.yPct}%`,
-                width: `${sizePx}px`,
-                height: `${sizePx}px`,
-                transform: 'translate(-50%, -50%)',
-              }}
-              className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-md border shadow-2xl cursor-grab active:cursor-grabbing touch-none ${
-                meta.color
-              } ${
-                isSelected
-                  ? 'ring-2 ring-white scale-[1.03]'
-                  : 'opacity-85'
-              }`}
-            >
-              {renderIcon(id)}
-              <span className="font-mono-tech text-[10px] font-bold tracking-[0.16em] mt-0.5">
-                {meta.sub}
-              </span>
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={id}
+                type="button"
+                onPointerDown={(e) => handlePointerDown(id, e)}
+                onPointerMove={(e) => handlePointerMove(id, e)}
+                onPointerUp={(e) => handlePointerUp(id, e)}
+                onPointerCancel={(e) => handlePointerUp(id, e)}
+                style={{
+                  left: `${cfg.xPct}%`,
+                  top: `${cfg.yPct}%`,
+                  width: `${sizePx}px`,
+                  height: `${sizePx}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-md border shadow-2xl cursor-grab active:cursor-grabbing touch-none ${
+                  meta.color
+                } ${
+                  isSelected
+                    ? 'ring-2 ring-white scale-[1.03]'
+                    : 'opacity-85'
+                }`}
+              >
+                {renderIcon(id)}
+                <span className="font-mono-tech text-[10px] font-bold tracking-[0.14em] mt-0.5">
+                  {meta.sub}
+                </span>
+              </button>
+            );
+          }
+        )}
       </div>
     </div>
   );

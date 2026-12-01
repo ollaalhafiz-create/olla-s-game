@@ -1,6 +1,7 @@
 import Peer, { type DataConnection } from 'peerjs';
 import type {
   BikeId,
+  ChatMessage,
   MapId,
   MultiplayerRole,
   RemoteRacerState,
@@ -8,7 +9,8 @@ import type {
 } from '../types/game';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const PEER_PREFIX = 'apexpro-gp-';
+const ROOM_PREFIX = 'apexpro-gp-';
+const FRIEND_PREFIX = 'apexpro-friend-';
 
 export type PeerSessionStatus =
   | 'idle'
@@ -25,6 +27,8 @@ export type PeerMessage =
       bikeId: BikeId;
       riderId: RiderId;
       mapId?: MapId;
+      senderName?: string;
+      senderCode?: string;
     }
   | {
       type: 'start';
@@ -39,6 +43,14 @@ export type PeerMessage =
   | {
       type: 'restart';
       mapId: MapId;
+    }
+  | {
+      type: 'chat';
+      id: string;
+      senderCode: string;
+      senderName: string;
+      text: string;
+      timestamp: number;
     };
 
 export interface PeerRaceCallbacks {
@@ -51,6 +63,8 @@ export interface PeerRaceCallbacks {
     bikeId: BikeId;
     riderId: RiderId;
     mapId?: MapId;
+    senderName?: string;
+    senderCode?: string;
   }) => void;
   onRaceStart: (payload: {
     mapId: MapId;
@@ -59,6 +73,7 @@ export interface PeerRaceCallbacks {
   }) => void;
   onRemoteState: (state: RemoteRacerState) => void;
   onRemoteRestart: (mapId: MapId) => void;
+  onChatMessage: (msg: ChatMessage) => void;
   onPeerDisconnected: () => void;
 }
 
@@ -68,6 +83,14 @@ function generateRoomCode(): string {
     code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   }
   return code;
+}
+
+export interface LocalLoadoutPayload {
+  bikeId: BikeId;
+  riderId: RiderId;
+  mapId: MapId;
+  senderName?: string;
+  senderCode?: string;
 }
 
 export class PeerRaceClient {
@@ -95,11 +118,7 @@ export class PeerRaceClient {
     return Boolean(this.conn && this.conn.open);
   }
 
-  public createRoom(localLoadout: {
-    bikeId: BikeId;
-    riderId: RiderId;
-    mapId: MapId;
-  }): void {
+  public createRoom(localLoadout: LocalLoadoutPayload): void {
     this.cleanupConnectionOnly();
     this.role = 'host';
     const code = generateRoomCode();
@@ -107,7 +126,7 @@ export class PeerRaceClient {
     this.callbacks.onStatusChange('creating', code);
 
     try {
-      const peer = new Peer(`${PEER_PREFIX}${code}`, { debug: 0 });
+      const peer = new Peer(`${ROOM_PREFIX}${code}`, { debug: 0 });
       this.peer = peer;
 
       peer.on('open', () => {
@@ -132,7 +151,7 @@ export class PeerRaceClient {
         const msg =
           err.type === 'unavailable-id'
             ? 'الرمز مستخدم بالفعل، جرب إنشاء غرفة جديدة.'
-            : 'تعذر الاتصال بخادم الغرف. تحقق من الإنترنت.';
+            : 'تعذر الاتصال بخادم الإنترنت. تحقق من اتصالك بالشبكة.';
         this.callbacks.onStatusChange('error', code, msg);
       });
     } catch {
@@ -144,16 +163,77 @@ export class PeerRaceClient {
     }
   }
 
-  public joinRoom(
+  public listenOnFriendCode(
+    friendCode: string,
+    localLoadout: LocalLoadoutPayload
+  ): void {
+    const clean = friendCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!clean) return;
+    this.cleanupConnectionOnly();
+    this.role = 'host';
+    this.roomCode = clean;
+    this.callbacks.onStatusChange('creating', clean);
+
+    try {
+      const peer = new Peer(`${FRIEND_PREFIX}${clean}`, { debug: 0 });
+      this.peer = peer;
+
+      peer.on('open', () => {
+        if (this.disposed) return;
+        this.callbacks.onStatusChange('waiting', clean);
+      });
+
+      peer.on('connection', (incoming) => {
+        if (this.disposed) {
+          incoming.close();
+          return;
+        }
+        if (this.conn && this.conn.open) {
+          incoming.close();
+          return;
+        }
+        this.bindConnection(incoming, localLoadout);
+      });
+
+      peer.on('error', (err) => {
+        if (this.disposed) return;
+        const msg =
+          err.type === 'unavailable-id'
+            ? 'رمز الصداقة متصل بالفعل من نافذة أخرى.'
+            : 'تعذر فتح الاتصال المباشر بالإنترنت.';
+        this.callbacks.onStatusChange('error', clean, msg);
+      });
+    } catch {
+      this.callbacks.onStatusChange(
+        'error',
+        clean,
+        'تعذر تهيئة الاتصال المباشر عبر المتصفح.'
+      );
+    }
+  }
+
+  public joinRoom(rawCode: string, localLoadout: LocalLoadoutPayload): void {
+    this.connectWithPrefix(ROOM_PREFIX, rawCode, localLoadout);
+  }
+
+  public connectToFriend(
+    friendCode: string,
+    localLoadout: LocalLoadoutPayload
+  ): void {
+    this.connectWithPrefix(FRIEND_PREFIX, friendCode, localLoadout);
+  }
+
+  private connectWithPrefix(
+    prefix: string,
     rawCode: string,
-    localLoadout: { bikeId: BikeId; riderId: RiderId; mapId: MapId }
+    localLoadout: LocalLoadoutPayload
   ): void {
     const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleanCode.length < 4) {
       this.callbacks.onStatusChange(
         'error',
         cleanCode,
-        'يرجى إدخال رمز الغرفة الصحيح (5 أحرف أو أرقام).'
+        'يرجى إدخال الرمز الصحيح (4 أحرف أو أرقام على الأقل).'
       );
       return;
     }
@@ -172,15 +252,15 @@ export class PeerRaceClient {
         this.callbacks.onStatusChange(
           'error',
           cleanCode,
-          'انتهت مهلة الاتصال بالصديق. تأكد من صحة الرمز.'
+          'انتهت مهلة الاتصال. تأكد أن صديقك متصل حالياً داخل اللعبة.'
         );
         this.cleanupConnectionOnly();
       }, 14000);
 
       peer.on('open', () => {
         if (this.disposed) return;
-        const conn = peer.connect(`${PEER_PREFIX}${cleanCode}`, {
-          reliable: false,
+        const conn = peer.connect(`${prefix}${cleanCode}`, {
+          reliable: true,
         });
         this.bindConnection(conn, localLoadout);
       });
@@ -193,8 +273,8 @@ export class PeerRaceClient {
         }
         const msg =
           err.type === 'peer-unavailable'
-            ? 'الغرفة غير موجودة أو لم يفتحها المضيف بعد.'
-            : 'تعذر الاتصال بالمضيف. تحقق من الشبكة.';
+            ? 'الصديق غير متصل حالياً أو لم يفتح استقبال الدعوات.'
+            : 'تعذر الاتصال بالصديق عبر الشبكة.';
         this.callbacks.onStatusChange('error', cleanCode, msg);
       });
     } catch {
@@ -208,7 +288,7 @@ export class PeerRaceClient {
 
   private bindConnection(
     conn: DataConnection,
-    localLoadout: { bikeId: BikeId; riderId: RiderId; mapId: MapId }
+    localLoadout: LocalLoadoutPayload
   ): void {
     this.conn = conn;
 
@@ -224,6 +304,8 @@ export class PeerRaceClient {
         bikeId: localLoadout.bikeId,
         riderId: localLoadout.riderId,
         mapId: this.role === 'host' ? localLoadout.mapId : undefined,
+        senderName: localLoadout.senderName,
+        senderCode: localLoadout.senderCode,
       });
     });
 
@@ -235,6 +317,8 @@ export class PeerRaceClient {
           bikeId: msg.bikeId,
           riderId: msg.riderId,
           mapId: msg.mapId,
+          senderName: msg.senderName,
+          senderCode: msg.senderCode,
         });
       } else if (msg.type === 'start') {
         this.callbacks.onRaceStart({
@@ -246,6 +330,15 @@ export class PeerRaceClient {
         this.callbacks.onRemoteState(msg.state);
       } else if (msg.type === 'restart') {
         this.callbacks.onRemoteRestart(msg.mapId);
+      } else if (msg.type === 'chat') {
+        this.callbacks.onChatMessage({
+          id: msg.id,
+          senderCode: msg.senderCode,
+          senderName: msg.senderName,
+          text: msg.text,
+          timestamp: msg.timestamp,
+          isSelf: false,
+        });
       }
     });
 
@@ -275,6 +368,24 @@ export class PeerRaceClient {
         // Ignore transient channel errors
       }
     }
+  }
+
+  public sendChat(
+    text: string,
+    senderCode: string,
+    senderName: string
+  ): ChatMessage | null {
+    const clean = text.trim();
+    if (!clean || !this.isConnected()) return null;
+    const msgObj = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      senderCode,
+      senderName,
+      text: clean.slice(0, 280),
+      timestamp: Date.now(),
+    };
+    this.send({ type: 'chat', ...msgObj });
+    return { ...msgObj, isSelf: true };
   }
 
   public sendRaceStart(payload: {

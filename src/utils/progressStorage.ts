@@ -4,26 +4,54 @@ import type {
   MapId,
   PlayerProgress,
   RiderId,
+  WeatherMode,
 } from '../types/game';
 import { BIKE_CATALOG, MAP_CATALOG, RIDER_CATALOG } from '../data/catalog';
 
 const PROGRESS_KEY = 'apex_nightmare_progress_v1';
 
+const STARTER_FREE_BIKES: BikeId[] = [
+  'bike_enduro',
+  'bike_mtb_trail',
+  'bike_desert_rally',
+  'car_apex_gt',
+];
+
+const STARTER_FREE_RIDERS: RiderId[] = [
+  'rider_malaz',
+  'rider_amin',
+  'rider_crimson',
+];
+
+const STARTER_FREE_MAPS: MapId[] = [
+  'map_alpine',
+  'map_monsoon_rain',
+  'map_blizzard_ice',
+  'map_skyline_shortcuts',
+];
+
 export const DEFAULT_PROGRESS: PlayerProgress = {
-  coins: 0,
-  unlockedBikes: ['bike_enduro'],
-  unlockedRiders: ['rider_crimson'],
-  unlockedMaps: ['map_alpine'],
+  coins: 150,
+  unlockedBikes: [...STARTER_FREE_BIKES],
+  unlockedRiders: [...STARTER_FREE_RIDERS],
+  unlockedMaps: [...STARTER_FREE_MAPS],
   equippedBike: 'bike_enduro',
-  equippedRider: 'rider_crimson',
+  equippedRider: 'rider_malaz',
   equippedMap: 'map_alpine',
   graphicsQuality: 'high',
+  weatherMode: 'auto',
 };
 
 const VALID_BIKES = new Set(BIKE_CATALOG.map((b) => b.id));
 const VALID_RIDERS = new Set(RIDER_CATALOG.map((r) => r.id));
 const VALID_MAPS = new Set(MAP_CATALOG.map((m) => m.id));
 const VALID_QUALITY = new Set<GraphicsQuality>(['low', 'medium', 'high']);
+const VALID_WEATHER_MODES = new Set<WeatherMode>([
+  'auto',
+  'clear',
+  'rain',
+  'snow',
+]);
 
 export function loadProgress(): PlayerProgress {
   try {
@@ -34,8 +62,10 @@ export function loadProgress(): PlayerProgress {
     const unlockedBikes = Array.isArray(parsed.unlockedBikes)
       ? (parsed.unlockedBikes.filter((id) => VALID_BIKES.has(id)) as BikeId[])
       : [];
-    if (!unlockedBikes.includes('bike_enduro')) {
-      unlockedBikes.unshift('bike_enduro');
+    for (const freeId of STARTER_FREE_BIKES) {
+      if (!unlockedBikes.includes(freeId)) {
+        unlockedBikes.push(freeId);
+      }
     }
 
     const unlockedRiders = Array.isArray(parsed.unlockedRiders)
@@ -43,15 +73,19 @@ export function loadProgress(): PlayerProgress {
           VALID_RIDERS.has(id)
         ) as RiderId[])
       : [];
-    if (!unlockedRiders.includes('rider_crimson')) {
-      unlockedRiders.unshift('rider_crimson');
+    for (const freeId of STARTER_FREE_RIDERS) {
+      if (!unlockedRiders.includes(freeId)) {
+        unlockedRiders.push(freeId);
+      }
     }
 
     const unlockedMaps = Array.isArray(parsed.unlockedMaps)
       ? (parsed.unlockedMaps.filter((id) => VALID_MAPS.has(id)) as MapId[])
       : [];
-    if (!unlockedMaps.includes('map_alpine')) {
-      unlockedMaps.unshift('map_alpine');
+    for (const freeId of STARTER_FREE_MAPS) {
+      if (!unlockedMaps.includes(freeId)) {
+        unlockedMaps.push(freeId);
+      }
     }
 
     const equippedBike: BikeId =
@@ -61,7 +95,7 @@ export function loadProgress(): PlayerProgress {
     const equippedRider: RiderId =
       parsed.equippedRider && unlockedRiders.includes(parsed.equippedRider)
         ? parsed.equippedRider
-        : 'rider_crimson';
+        : 'rider_malaz';
     const equippedMap: MapId =
       parsed.equippedMap && unlockedMaps.includes(parsed.equippedMap)
         ? parsed.equippedMap
@@ -70,12 +104,16 @@ export function loadProgress(): PlayerProgress {
       parsed.graphicsQuality && VALID_QUALITY.has(parsed.graphicsQuality)
         ? parsed.graphicsQuality
         : 'high';
+    const weatherMode: WeatherMode =
+      parsed.weatherMode && VALID_WEATHER_MODES.has(parsed.weatherMode)
+        ? parsed.weatherMode
+        : 'auto';
 
     return {
       coins:
         typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
           ? Math.max(0, Math.floor(parsed.coins))
-          : 0,
+          : 150,
       unlockedBikes,
       unlockedRiders,
       unlockedMaps,
@@ -83,6 +121,7 @@ export function loadProgress(): PlayerProgress {
       equippedRider,
       equippedMap,
       graphicsQuality,
+      weatherMode,
     };
   } catch {
     return { ...DEFAULT_PROGRESS };

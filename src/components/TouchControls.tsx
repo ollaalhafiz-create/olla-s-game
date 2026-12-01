@@ -1,5 +1,11 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronUp, Minus } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Minus,
+  RotateCw,
+} from 'lucide-react';
 import type { ControlButtonId, ControlsLayout, InputState } from '../types/game';
 
 interface TouchControlsProps {
@@ -42,6 +48,14 @@ const BUTTON_META: Record<
     restClass: 'border-red-700/55 bg-[#090c12]/86 text-slate-100',
     activeClass: 'border-red-400 bg-red-700 text-white scale-[0.96]',
   },
+  stunt: {
+    label: 'شقلبة',
+    sub: 'FLIP',
+    basePx: 70,
+    accentBar: 'bg-amber-400',
+    restClass: 'border-amber-500/55 bg-[#090c12]/86 text-amber-300',
+    activeClass: 'border-amber-200 bg-amber-500 text-slate-950 scale-[0.96]',
+  },
   gas: {
     label: 'انطلاق',
     sub: 'GAS',
@@ -61,14 +75,15 @@ export const TouchControls = memo(function TouchControls({
     right: false,
     gas: false,
     brake: false,
+    stunt: false,
   });
 
-  // Track active pointerId per button so simultaneous multi-touch never collides
   const activePointers = useRef<Record<ControlButtonId, number | null>>({
     left: null,
     right: null,
     gas: null,
     brake: null,
+    stunt: null,
   });
 
   useEffect(() => {
@@ -77,6 +92,7 @@ export const TouchControls = memo(function TouchControls({
       onInputChange('right', false);
       onInputChange('gas', false);
       onInputChange('brake', false);
+      onInputChange('stunt', false);
     };
   }, [onInputChange]);
 
@@ -116,6 +132,8 @@ export const TouchControls = memo(function TouchControls({
         return <ChevronUp className="h-7 w-7 stroke-[2.75]" />;
       case 'brake':
         return <Minus className="h-7 w-7 stroke-[3]" />;
+      case 'stunt':
+        return <RotateCw className="h-6 w-6 stroke-[2.6]" />;
     }
   };
 
@@ -124,44 +142,46 @@ export const TouchControls = memo(function TouchControls({
       dir="ltr"
       className="fixed inset-0 z-10 pointer-events-none select-none touch-none"
     >
-      {(['left', 'right', 'brake', 'gas'] as ControlButtonId[]).map((id) => {
-        const cfg = layout[id];
-        const meta = BUTTON_META[id];
-        const sizePx = Math.round(meta.basePx * cfg.scale);
-        const isActive = pressed[id];
+      {(['left', 'right', 'brake', 'stunt', 'gas'] as ControlButtonId[]).map(
+        (id) => {
+          const cfg = layout[id];
+          const meta = BUTTON_META[id];
+          const sizePx = Math.round(meta.basePx * cfg.scale);
+          const isActive = pressed[id];
 
-        return (
-          <button
-            key={id}
-            type="button"
-            aria-label={meta.label}
-            onPointerDown={(e) => handlePress(id, e)}
-            onPointerUp={(e) => handleRelease(id, e)}
-            onPointerCancel={(e) => handleRelease(id, e)}
-            onLostPointerCapture={(e) => handleRelease(id, e)}
-            onContextMenu={(e) => e.preventDefault()}
-            style={{
-              left: `${cfg.xPct}%`,
-              top: `${cfg.yPct}%`,
-              width: `${sizePx}px`,
-              height: `${sizePx}px`,
-              transform: 'translate(-50%, -50%)',
-            }}
-            className={`pointer-events-auto absolute overflow-hidden flex flex-col items-center justify-center rounded-md border shadow-xl transition-transform duration-75 cursor-pointer touch-none ${
-              isActive ? meta.activeClass : meta.restClass
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`absolute top-0 left-0 right-0 h-[2px] ${meta.accentBar}`}
-            />
-            {renderIcon(id)}
-            <span className="font-mono-tech text-[10px] font-bold tracking-[0.16em] leading-none mt-0.5">
-              {meta.sub}
-            </span>
-          </button>
-        );
-      })}
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-label={meta.label}
+              onPointerDown={(e) => handlePress(id, e)}
+              onPointerUp={(e) => handleRelease(id, e)}
+              onPointerCancel={(e) => handleRelease(id, e)}
+              onLostPointerCapture={(e) => handleRelease(id, e)}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{
+                left: `${cfg.xPct}%`,
+                top: `${cfg.yPct}%`,
+                width: `${sizePx}px`,
+                height: `${sizePx}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className={`pointer-events-auto absolute overflow-hidden flex flex-col items-center justify-center rounded-md border shadow-xl transition-transform duration-75 cursor-pointer touch-none ${
+                isActive ? meta.activeClass : meta.restClass
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute top-0 left-0 right-0 h-[2px] ${meta.accentBar}`}
+              />
+              {renderIcon(id)}
+              <span className="font-mono-tech text-[10px] font-bold tracking-[0.14em] leading-none mt-0.5">
+                {meta.sub}
+              </span>
+            </button>
+          );
+        }
+      )}
     </div>
   );
 });

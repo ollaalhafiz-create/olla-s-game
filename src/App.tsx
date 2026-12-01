@@ -4,7 +4,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone } from 'lucide-react';
 import { ControlsCustomizerModal } from './components/ControlsCustomizerModal';
 import { CrashModal } from './components/CrashModal';
 import { GameHUD } from './components/GameHUD';
@@ -24,8 +23,10 @@ import {
 import type {
   BikeId,
   BonusCoinEvent,
+  ChatMessage,
   ControlsLayout,
   CrashDetails,
+  FriendEntry,
   GameStatus,
   GraphicsQuality,
   InputState,
@@ -35,11 +36,18 @@ import type {
   RaceFinishDetails,
   RiderId,
   TelemetryData,
+  WeatherMode,
 } from './types/game';
 import {
   loadControlsLayout,
   saveControlsLayout,
 } from './utils/controlsStorage';
+import {
+  loadFriendsList,
+  loadSocialProfile,
+  saveFriendsList,
+  saveSocialProfile,
+} from './utils/friendsStorage';
 import { loadProgress, saveProgress } from './utils/progressStorage';
 
 const INITIAL_TELEMETRY: TelemetryData = {
@@ -56,6 +64,13 @@ const INITIAL_TELEMETRY: TelemetryData = {
   leanAngleDeg: 0,
   airborne: false,
   onShoulder: false,
+  onPenaltyZone: false,
+  onShortcut: false,
+  flipCount: 0,
+  weather: 'clear',
+  gripPct: 100,
+  visibilityPct: 100,
+  penaltyLevel: 1,
   trackProgress: 0,
 };
 
@@ -87,7 +102,13 @@ export default function App() {
   const [garageOpen, setGarageOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
-  const [isPortraitNarrow, setIsPortraitNarrow] = useState(false);
+  const [forceLandscape, setForceLandscape] = useState(false);
+
+  // Friends, Profile & Real-Time Chat state
+  const [socialProfile, setSocialProfile] = useState(() => loadSocialProfile());
+  const socialProfileRef = useRef(socialProfile);
+  const [friends, setFriends] = useState<FriendEntry[]>(() => loadFriendsList());
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
   // Multiplayer session state
   const [peerStatus, setPeerStatus] = useState<PeerSessionStatus>('idle');
@@ -97,6 +118,7 @@ export default function App() {
   const [remoteLoadout, setRemoteLoadout] = useState<{
     bikeId: BikeId;
     riderId: RiderId;
+    senderName?: string;
   } | null>(null);
   const [multiplayerActive, setMultiplayerActive] = useState(false);
   const [multiplayerDisconnected, setMultiplayerDisconnected] = useState(false);
@@ -118,6 +140,15 @@ export default function App() {
   }, [progress]);
 
   useEffect(() => {
+    socialProfileRef.current = socialProfile;
+    saveSocialProfile(socialProfile);
+  }, [socialProfile]);
+
+  useEffect(() => {
+    saveFriendsList(friends);
+  }, [friends]);
+
+  useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     const targetMap = multiplayerActiveRef.current
@@ -135,14 +166,49 @@ export default function App() {
   }, [progress.graphicsQuality]);
 
   useEffect(() => {
+    engineRef.current?.setWeatherMode(progress.weatherMode);
+  }, [progress.weatherMode]);
+
+  useEffect(() => {
     const checkOrientation = () => {
-      const portrait =
-        window.innerHeight > window.innerWidth && window.innerWidth < 640;
-      setIsPortraitNarrow(portrait);
+      const isPortrait = window.innerHeight > window.innerWidth;
+      const isMobileOrTouch =
+        window.matchMedia('(pointer: coarse)').matches ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth < 768;
+      setForceLandscape(isPortrait && isMobileOrTouch);
     };
     checkOrientation();
     window.addEventListener('resize', checkOrientation);
-    return () => window.removeEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
+
+  const requestNativeLandscape = useCallback(async () => {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement) {
+        if (typeof docEl.requestFullscreen === 'function') {
+          await docEl.requestFullscreen().catch(() => {});
+        } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+          await docEl.webkitRequestFullscreen().catch(() => {});
+        }
+      }
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Orientation lock unavailable on iOS/iframe; forceLandscape CSS handles it seamlessly
+    }
   }, []);
 
   const launchActiveRace = useCallback(() => {
@@ -160,18 +226,8 @@ export default function App() {
     setSettingsOpen(false);
     setMultiplayerOpen(false);
     setStatus('playing');
-
-    try {
-      const orient = screen.orientation as ScreenOrientation & {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orient && typeof orient.lock === 'function') {
-        void orient.lock('landscape').catch(() => {});
-      }
-    } catch {
-      // Orientation lock unavailable on desktop/iOS
-    }
-  }, []);
+    void requestNativeLandscape();
+  }, [requestNativeLandscape]);
 
   const handleStartSoloRace = useCallback(() => {
     peerClientRef.current?.closeRoom();
@@ -204,7 +260,11 @@ export default function App() {
         setPeerError(err ?? null);
       },
       onPeerHello: (info) => {
-        setRemoteLoadout({ bikeId: info.bikeId, riderId: info.riderId });
+        setRemoteLoadout({
+          bikeId: info.bikeId,
+          riderId: info.riderId,
+          senderName: info.senderName,
+        });
       },
       onRaceStart: ({ mapId, hostBikeId, hostRiderId }) => {
         const engine = engineRef.current;
@@ -213,7 +273,11 @@ export default function App() {
         multiplayerMapRef.current = mapId;
         engine.setMultiplayerSession(true, 'guest', hostBikeId, hostRiderId);
         engine.setLoadout(p.equippedBike, p.equippedRider, mapId);
-        setRemoteLoadout({ bikeId: hostBikeId, riderId: hostRiderId });
+        setRemoteLoadout((prev) => ({
+          bikeId: hostBikeId,
+          riderId: hostRiderId,
+          senderName: prev?.senderName,
+        }));
         setMultiplayerActive(true);
         setMultiplayerDisconnected(false);
         launchActiveRace();
@@ -225,6 +289,9 @@ export default function App() {
         if (multiplayerActiveRef.current) {
           launchActiveRace();
         }
+      },
+      onChatMessage: (msg) => {
+        setChatMessages((prev) => [...prev.slice(-49), msg]);
       },
       onPeerDisconnected: () => {
         if (multiplayerActiveRef.current) {
@@ -258,7 +325,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [multiplayerActive, status]);
 
-  // Initialize Three.js WebGL Engine once in isolated mount container
+  // Initialize Three.js WebGL Engine once
   useEffect(() => {
     const container = canvasMountRef.current;
     if (!container) return;
@@ -312,6 +379,7 @@ export default function App() {
         riderId: init.equippedRider,
         mapId: init.equippedMap,
         graphicsQuality: init.graphicsQuality,
+        weatherMode: init.weatherMode,
       }
     );
 
@@ -358,6 +426,7 @@ export default function App() {
     setMultiplayerDisconnected(false);
     setRemoteLoadout(null);
     setPeerRole(null);
+    setChatMessages([]);
     engine.setMultiplayerSession(false, null);
     engine.setLoadout(
       progressRef.current.equippedBike,
@@ -381,33 +450,86 @@ export default function App() {
     setCustomizing(false);
   }, []);
 
-  const handleChangeQuality = useCallback((quality: GraphicsQuality) => {
+  const handleChangeQuality = useCallback((graphicsQuality: GraphicsQuality) => {
     setProgress((prev) => ({
       ...prev,
-      graphicsQuality: quality,
+      graphicsQuality,
     }));
   }, []);
+
+  const handleChangeWeatherMode = useCallback((weatherMode: WeatherMode) => {
+    setProgress((prev) => ({
+      ...prev,
+      weatherMode,
+    }));
+  }, []);
+
+  const buildLocalPayload = () => ({
+    bikeId: progressRef.current.equippedBike,
+    riderId: progressRef.current.equippedRider,
+    mapId: progressRef.current.equippedMap,
+    senderName: socialProfileRef.current.displayName,
+    senderCode: socialProfileRef.current.friendCode,
+  });
 
   const handleCreateRoom = useCallback(() => {
     setPeerRole('host');
     setPeerError(null);
     setRemoteLoadout(null);
-    peerClientRef.current?.createRoom({
-      bikeId: progressRef.current.equippedBike,
-      riderId: progressRef.current.equippedRider,
-      mapId: progressRef.current.equippedMap,
-    });
+    setChatMessages([]);
+    peerClientRef.current?.createRoom(buildLocalPayload());
   }, []);
 
   const handleJoinRoom = useCallback((code: string) => {
     setPeerRole('guest');
     setPeerError(null);
     setRemoteLoadout(null);
-    peerClientRef.current?.joinRoom(code, {
-      bikeId: progressRef.current.equippedBike,
-      riderId: progressRef.current.equippedRider,
-      mapId: progressRef.current.equippedMap,
+    setChatMessages([]);
+    peerClientRef.current?.joinRoom(code, buildLocalPayload());
+  }, []);
+
+  const handleListenAsFriend = useCallback(() => {
+    setPeerRole('host');
+    setPeerError(null);
+    setRemoteLoadout(null);
+    setChatMessages([]);
+    peerClientRef.current?.listenOnFriendCode(
+      socialProfileRef.current.friendCode,
+      buildLocalPayload()
+    );
+  }, []);
+
+  const handleConnectToFriend = useCallback((friendCode: string) => {
+    setPeerRole('guest');
+    setPeerError(null);
+    setRemoteLoadout(null);
+    setChatMessages([]);
+    peerClientRef.current?.connectToFriend(friendCode, buildLocalPayload());
+  }, []);
+
+  const handleAddFriend = useCallback((code: string, name: string) => {
+    if (code === socialProfileRef.current.friendCode) return;
+    setFriends((prev) => {
+      if (prev.some((f) => f.code === code)) return prev;
+      return [{ code, name, addedAt: Date.now() }, ...prev];
     });
+  }, []);
+
+  const handleRemoveFriend = useCallback((code: string) => {
+    setFriends((prev) => prev.filter((f) => f.code !== code));
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    const client = peerClientRef.current;
+    if (!client) return;
+    const sent = client.sendChat(
+      text,
+      socialProfileRef.current.friendCode,
+      socialProfileRef.current.displayName
+    );
+    if (sent) {
+      setChatMessages((prev) => [...prev.slice(-49), sent]);
+    }
   }, []);
 
   const handleHostStartRace = useCallback(() => {
@@ -416,7 +538,7 @@ export default function App() {
     if (!client || !engine || !client.isConnected()) return;
     const p = progressRef.current;
     const guestBike = remoteLoadout?.bikeId ?? 'bike_viper';
-    const guestRider = remoteLoadout?.riderId ?? 'rider_cyber';
+    const guestRider = remoteLoadout?.riderId ?? 'rider_amin';
 
     client.sendRaceStart({
       mapId: p.equippedMap,
@@ -501,11 +623,15 @@ export default function App() {
     customizing || garageOpen || settingsOpen || multiplayerOpen;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0b111a]">
-      {/* Isolated WebGL Viewport Container */}
+    <div
+      className={`overflow-hidden bg-[#0b111a] ${
+        forceLandscape
+          ? 'force-landscape-viewport'
+          : 'relative w-full h-full'
+      }`}
+    >
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Title Screen */}
       {status === 'title' && !modalBlocking && (
         <TitleScreen
           progress={progress}
@@ -514,12 +640,12 @@ export default function App() {
           onOpenGarage={() => setGarageOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenCustomize={() => setCustomizing(true)}
+          onRequestLandscape={() => void requestNativeLandscape()}
           muted={muted}
           onToggleMute={handleToggleMute}
         />
       )}
 
-      {/* Active Playing HUD & Customizable Multi-Touch Controls */}
       {status === 'playing' && !modalBlocking && (
         <>
           <GameHUD
@@ -538,7 +664,6 @@ export default function App() {
         </>
       )}
 
-      {/* Pause Modal */}
       {status === 'paused' && !modalBlocking && (
         <PauseModal
           onResume={() => setStatus('playing')}
@@ -550,7 +675,6 @@ export default function App() {
         />
       )}
 
-      {/* Crash / Game Over Modal */}
       {status === 'crashed' && crashDetails && !modalBlocking && (
         <CrashModal
           crash={crashDetails}
@@ -560,7 +684,6 @@ export default function App() {
         />
       )}
 
-      {/* Race Finish & Rewards Modal */}
       {status === 'finished' && finishDetails && !modalBlocking && (
         <RaceFinishModal
           result={finishDetails}
@@ -571,7 +694,6 @@ export default function App() {
         />
       )}
 
-      {/* Shop & Garage Modal */}
       {garageOpen && !customizing && (
         <GarageModal
           progress={progress}
@@ -582,19 +704,19 @@ export default function App() {
         />
       )}
 
-      {/* Settings & Graphics Quality Modal */}
       {settingsOpen && !customizing && (
         <SettingsModal
           graphicsQuality={progress.graphicsQuality}
+          weatherMode={progress.weatherMode}
           muted={muted}
           onChangeQuality={handleChangeQuality}
+          onChangeWeatherMode={handleChangeWeatherMode}
           onToggleMute={handleToggleMute}
           onOpenCustomize={() => setCustomizing(true)}
           onClose={() => setSettingsOpen(false)}
         />
       )}
 
-      {/* 2-Player Multiplayer Lobby Modal */}
       {multiplayerOpen && !customizing && (
         <MultiplayerModal
           sessionStatus={peerStatus}
@@ -603,6 +725,21 @@ export default function App() {
           errorMessage={peerError}
           equippedMap={progress.equippedMap}
           remoteLoadout={remoteLoadout}
+          myFriendCode={socialProfile.friendCode}
+          myDisplayName={socialProfile.displayName}
+          friends={friends}
+          chatMessages={chatMessages}
+          onChangeDisplayName={(name) =>
+            setSocialProfile((prev) => ({
+              ...prev,
+              displayName: name.slice(0, 20),
+            }))
+          }
+          onListenAsFriend={handleListenAsFriend}
+          onConnectToFriend={handleConnectToFriend}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onSendChat={handleSendChat}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onHostStartRace={handleHostStartRace}
@@ -610,21 +747,13 @@ export default function App() {
         />
       )}
 
-      {/* Interactive Touch Controls Customizer */}
       {customizing && (
         <ControlsCustomizerModal
           initialLayout={controlsLayout}
+          forceLandscape={forceLandscape}
           onSave={handleSaveLayout}
           onCancel={() => setCustomizing(false)}
         />
-      )}
-
-      {/* Non-blocking Landscape Orientation Hint on Narrow Portrait Phones */}
-      {isPortraitNarrow && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex items-center gap-2 rounded-md bg-amber-500/95 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-lg">
-          <Smartphone className="h-4 w-4 rotate-90 shrink-0" />
-          <span>يُنصح بتدوير الهاتف للوضع الأفقي (Landscape)</span>
-        </div>
       )}
     </div>
   );

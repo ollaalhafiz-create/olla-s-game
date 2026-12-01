@@ -6,12 +6,13 @@ export const DEFAULT_CONTROLS_LAYOUT: ControlsLayout = {
   // Left side: steering buttons
   left: { xPct: 10, yPct: 79, scale: 1.05 },
   right: { xPct: 24, yPct: 79, scale: 1.05 },
-  // Right side: brake & gas buttons
-  brake: { xPct: 76, yPct: 81, scale: 1.0 },
+  // Right side: brake, stunt/flip, gas buttons
+  brake: { xPct: 75, yPct: 81, scale: 1.0 },
+  stunt: { xPct: 84, yPct: 58, scale: 0.92 },
   gas: { xPct: 90, yPct: 75, scale: 1.15 },
 };
 
-const VALID_IDS: ControlButtonId[] = ['left', 'right', 'gas', 'brake'];
+const VALID_IDS: ControlButtonId[] = ['left', 'right', 'gas', 'brake', 'stunt'];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -23,6 +24,7 @@ export function cloneLayout(layout: ControlsLayout): ControlsLayout {
     right: { ...layout.right },
     gas: { ...layout.gas },
     brake: { ...layout.brake },
+    stunt: { ...layout.stunt },
   };
 }
 

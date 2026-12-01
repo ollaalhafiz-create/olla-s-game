@@ -25,17 +25,20 @@ export function generateShopStudioSnapshots(
   equippedBike: BikeSpec,
   equippedRider: RiderSpec
 ): ShopStudioSnapshots {
+  const riderDisplayBike =
+    equippedBike.category === 'supercar' ? BIKE_CATALOG[0] : equippedBike;
+
   const missingBike = BIKE_CATALOG.some(
     (b) => !snapshotCache.has(`bike:${b.id}:${equippedRider.id}`)
   );
   const missingRider = RIDER_CATALOG.some(
-    (r) => !snapshotCache.has(`rider:${r.id}:${equippedBike.id}`)
+    (r) => !snapshotCache.has(`rider:${r.id}:${riderDisplayBike.id}`)
   );
   const heroKey = `hero:${equippedBike.id}:${equippedRider.id}`;
   const missingHero = !snapshotCache.has(heroKey);
 
   if (missingBike || missingRider || missingHero) {
-    renderBatch(equippedBike, equippedRider);
+    renderBatch(equippedBike, equippedRider, riderDisplayBike);
   }
 
   const bikes = {} as Record<BikeId, string>;
@@ -45,7 +48,8 @@ export function generateShopStudioSnapshots(
 
   const riders = {} as Record<RiderId, string>;
   for (const r of RIDER_CATALOG) {
-    riders[r.id] = snapshotCache.get(`rider:${r.id}:${equippedBike.id}`) ?? '';
+    riders[r.id] =
+      snapshotCache.get(`rider:${r.id}:${riderDisplayBike.id}`) ?? '';
   }
 
   return {
@@ -55,7 +59,11 @@ export function generateShopStudioSnapshots(
   };
 }
 
-function renderBatch(equippedBike: BikeSpec, equippedRider: RiderSpec): void {
+function renderBatch(
+  equippedBike: BikeSpec,
+  equippedRider: RiderSpec,
+  riderDisplayBike: BikeSpec
+): void {
   const width = 360;
   const height = 214;
 
@@ -84,7 +92,6 @@ function renderBatch(equippedBike: BikeSpec, equippedRider: RiderSpec): void {
     scene.environmentIntensity = 0.85;
     pmrem.dispose();
 
-    // Dark Brushed Studio Podium
     const floorGeo = new THREE.CircleGeometry(7, 40);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
@@ -107,7 +114,6 @@ function renderBatch(equippedBike: BikeSpec, equippedRider: RiderSpec): void {
     ring.position.y = 0.005;
     scene.add(ring);
 
-    // Three-Point Studio Lighting Rig
     const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x0f172a, 0.55);
     scene.add(hemi);
 
@@ -142,36 +148,45 @@ function renderBatch(equippedBike: BikeSpec, equippedRider: RiderSpec): void {
 
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 30);
 
-    // 1. Render all 4 Bikes (3/4 studio hero shot)
-    camera.position.set(2.35, 1.18, 2.25);
-    camera.lookAt(0, 0.68, 0.02);
-
+    // 1. Render all Vehicles
     for (const bike of BIKE_CATALOG) {
       const key = `bike:${bike.id}:${equippedRider.id}`;
       if (snapshotCache.has(key)) continue;
+      if (bike.category === 'supercar') {
+        camera.position.set(3.15, 1.45, 3.1);
+        camera.lookAt(0, 0.56, 0.05);
+      } else {
+        camera.position.set(2.35, 1.18, 2.25);
+        camera.lookAt(0, 0.68, 0.02);
+      }
       model.applyLivery(bike, equippedRider);
       renderer.render(scene, camera);
       snapshotCache.set(key, renderer.domElement.toDataURL('image/jpeg', 0.88));
     }
 
-    // 2. Render Hero Equipped Combination (slightly tighter dramatic angle)
+    // 2. Render Hero Equipped Combination
     const heroKey = `hero:${equippedBike.id}:${equippedRider.id}`;
     if (!snapshotCache.has(heroKey)) {
       model.applyLivery(equippedBike, equippedRider);
-      camera.position.set(2.1, 1.05, 2.0);
-      camera.lookAt(0, 0.66, 0.08);
+      if (equippedBike.category === 'supercar') {
+        camera.position.set(2.9, 1.32, 2.85);
+        camera.lookAt(0, 0.55, 0.08);
+      } else {
+        camera.position.set(2.1, 1.05, 2.0);
+        camera.lookAt(0, 0.66, 0.08);
+      }
       renderer.render(scene, camera);
       snapshotCache.set(heroKey, renderer.domElement.toDataURL('image/jpeg', 0.88));
     }
 
-    // 3. Render all Riders (3/4 portrait highlighting modern carbon MotoGP helmet + striped racing suit)
+    // 3. Render all Riders (always mounted on a motorcycle so helmet & suit show clearly)
     camera.position.set(1.06, 1.48, 1.08);
     camera.lookAt(0, 1.24, 0.05);
 
     for (const rider of RIDER_CATALOG) {
-      const key = `rider:${rider.id}:${equippedBike.id}`;
+      const key = `rider:${rider.id}:${riderDisplayBike.id}`;
       if (snapshotCache.has(key)) continue;
-      model.applyLivery(equippedBike, rider);
+      model.applyLivery(riderDisplayBike, rider);
       renderer.render(scene, camera);
       snapshotCache.set(key, renderer.domElement.toDataURL('image/jpeg', 0.88));
     }
